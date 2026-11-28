@@ -1,0 +1,16 @@
+fastapi==0.115.12
+starlette==0.46.2
+anyio==4.9.0
+uvicorn[standard]
+sqlalchemy
+pandas
+numpy
+scikit-learn
+matplotlib
+joblib
+python-dotenv
+google-genai
+pytest
+httpx==0.28.1
+python-jose[cryptography]
+python-multipart
