@@ -19,7 +19,7 @@ from .ml.predict import predict
 from .llm.gemini_service import analyze
 Base.metadata.create_all(bind=engine)
 app=FastAPI(title='OpsLens AI API')
-app.add_middleware(CORSMiddleware,allow_origins=os.getenv('CORS_ORIGINS','http://localhost:5173').split(','),allow_credentials=True,allow_methods=['*'],allow_headers=['*'])
+app.add_middleware(CORSMiddleware,allow_origins=[origin.strip() for origin in os.getenv('CORS_ORIGINS','http://localhost:5173,https://ops-lens-ai-frontend.vercel.app').split(',') if origin.strip()],allow_credentials=True,allow_methods=['*'],allow_headers=['*'])
 def signing_secret():
  configured = os.getenv('JWT_SECRET', '').strip()
  if configured and configured != 'replace-with-a-long-random-secret':
