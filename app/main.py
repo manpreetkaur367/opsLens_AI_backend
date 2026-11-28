@@ -20,7 +20,9 @@ from .llm.gemini_service import analyze
 from .incident_validation import valid_title, valid_description, valid_system, TITLE_ERROR, DESCRIPTION_ERROR, SYSTEM_ERROR, INSUFFICIENT
 Base.metadata.create_all(bind=engine)
 app=FastAPI(title='OpsLens AI API')
-app.add_middleware(CORSMiddleware,allow_origins=[origin.strip() for origin in os.getenv('CORS_ORIGINS','http://localhost:5173,https://ops-lens-ai-frontend.vercel.app').split(',') if origin.strip()],allow_credentials=True,allow_methods=['*'],allow_headers=['*'])
+configured_origins = [origin.strip() for origin in os.getenv('CORS_ORIGINS', 'http://localhost:5173').split(',') if origin.strip()]
+production_origins = ['https://ops-lens-ai-frontend.vercel.app', 'https://opslensai.vercel.app']
+app.add_middleware(CORSMiddleware,allow_origins=list(dict.fromkeys(configured_origins + production_origins)),allow_credentials=True,allow_methods=['*'],allow_headers=['*'])
 def signing_secret():
  configured = os.getenv('JWT_SECRET', '').strip()
  if configured and configured != 'replace-with-a-long-random-secret':

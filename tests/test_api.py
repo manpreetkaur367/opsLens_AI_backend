@@ -11,6 +11,24 @@ from app.main import app
 from app.llm import gemini_service
 gemini_service.ENV_FILE = Path(TEST_DIR.name) / "missing.env"
 client=TestClient(app)
+
+@pytest.mark.parametrize('origin', ['https://opslensai.vercel.app', 'https://ops-lens-ai-frontend.vercel.app'])
+def test_production_frontend_cors(origin):
+ for method in ('POST', 'GET'):
+  response=client.options('/api/auth/login', headers={'Origin':origin,'Access-Control-Request-Method':method,'Access-Control-Request-Headers':'authorization,content-type'})
+  assert response.status_code==200
+  assert response.headers['access-control-allow-origin']==origin
+  assert 'authorization' in response.headers['access-control-allow-headers'].lower()
+  assert 'content-type' in response.headers['access-control-allow-headers'].lower()
+  assert method in response.headers['access-control-allow-methods']
+ response=client.get('/api/auth/me',headers={'Origin':origin})
+ assert response.status_code==401
+ assert response.headers['access-control-allow-origin']==origin
+
+def test_unapproved_origin_cors():
+ response=client.options('/api/auth/login',headers={'Origin':'https://untrusted.example','Access-Control-Request-Method':'POST'})
+ assert response.status_code==400
+ assert 'access-control-allow-origin' not in response.headers
 @pytest.fixture(scope='module')
 def auth():
  r=client.post('/api/auth/register',json={'name':'Test User','email':'test@example.com','password':'strongpassword'}); assert r.status_code==201
