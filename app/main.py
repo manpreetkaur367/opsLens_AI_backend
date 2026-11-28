@@ -8,7 +8,7 @@ for key, value in dotenv_values(Path(__file__).resolve().parents[1] / ".env").it
   os.environ.setdefault(key, value)
 from fastapi import FastAPI, Depends, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, ValidationError
 from sqlalchemy.orm import Session
 from sqlalchemy import func, or_
 from jose import jwt, JWTError
@@ -17,6 +17,7 @@ from .database import Base, engine, get_db
 from .models import User, Incident, AIAnalysis, RevokedToken
 from .ml.predict import predict
 from .llm.gemini_service import analyze
+from .incident_validation import valid_title, valid_description, valid_system, TITLE_ERROR, DESCRIPTION_ERROR, SYSTEM_ERROR, INSUFFICIENT
 Base.metadata.create_all(bind=engine)
 app=FastAPI(title='OpsLens AI API')
 app.add_middleware(CORSMiddleware,allow_origins=[origin.strip() for origin in os.getenv('CORS_ORIGINS','http://localhost:5173,https://ops-lens-ai-frontend.vercel.app').split(',') if origin.strip()],allow_credentials=True,allow_methods=['*'],allow_headers=['*'])
@@ -59,10 +60,20 @@ class Register(BaseModel):
 class Login(BaseModel): email:str; password:str
 class IncidentCreate(BaseModel):
  title:str=Field(min_length=1,max_length=200); description:str=Field(min_length=1,max_length=5000); affected_system:str=Field(default='',max_length=200); environment:Literal['Development','Testing','Production']='Production'; reporter:str=Field(default='',max_length=200)
- @field_validator('title','description')
+ @field_validator('title')
  @classmethod
- def nonblank(cls,v):
-  if not v.strip(): raise ValueError('Must not be blank')
+ def title_valid(cls,v):
+  if not valid_title(v): raise ValueError(TITLE_ERROR)
+  return v.strip()
+ @field_validator('description')
+ @classmethod
+ def description_valid(cls,v):
+  if not valid_description(v): raise ValueError(DESCRIPTION_ERROR)
+  return v.strip()
+ @field_validator('affected_system')
+ @classmethod
+ def system_valid(cls,v):
+  if not valid_system(v): raise ValueError(SYSTEM_ERROR)
   return v.strip()
 class Status(BaseModel): status:Literal['Open','In Progress','Resolved']
 def current(credentials:HTTPAuthorizationCredentials=Depends(security),db:Session=Depends(get_db)):
@@ -115,7 +126,10 @@ def status(incident_id:int,data:Status,db:Session=Depends(get_db),u:User=Depends
  i=owned(db,u,incident_id); i.status=data.status; db.commit(); db.refresh(i); return incident_data(i)
 @app.post('/api/ai/analyze/{incident_id}')
 def reanalyze(incident_id:int,db:Session=Depends(get_db),u:User=Depends(current)):
- i=owned(db,u,incident_id); prediction={k:getattr(i,k) for k in ['predicted_category','category_confidence','predicted_priority','priority_confidence']}; db.add(AIAnalysis(incident_id=i.id,**analyze(i.title,i.description,prediction))); db.commit(); db.refresh(i); return incident_data(i)
+ i=owned(db,u,incident_id)
+ try: IncidentCreate(title=i.title,description=i.description,affected_system=i.affected_system or '',environment=i.environment,reporter=i.reporter or '')
+ except ValidationError: raise HTTPException(422,INSUFFICIENT)
+ prediction={k:getattr(i,k) for k in ['predicted_category','category_confidence','predicted_priority','priority_confidence']}; db.add(AIAnalysis(incident_id=i.id,**analyze(i.title,i.description,prediction))); db.commit(); db.refresh(i); return incident_data(i)
 @app.get('/api/dashboard/stats')
 def stats(db:Session=Depends(get_db),u:User=Depends(current)):
  q=db.query(Incident).filter_by(user_id=u.id); return {'total':q.count(),'open':q.filter_by(status='Open').count(),'critical':q.filter_by(predicted_priority='P1').count(),'high':q.filter_by(predicted_priority='P2').count(),'resolved':q.filter_by(status='Resolved').count()}

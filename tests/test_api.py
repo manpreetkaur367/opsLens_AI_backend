@@ -21,7 +21,6 @@ def auth():
  ('Application database connection repeatedly times out.','Database'),
  ('Users cannot log in because authentication tokens are expired.','Auth'),
  ('Submit button does not respond when users complete a form.','UI'),
- ('Application is not working properly.',None),
 ])
 def test_incident_scenarios(auth,description,expected):
  r=client.post('/api/incidents',headers=auth,json={'title':'Incident report','description':description,'environment':'Production'}); assert r.status_code==201, r.text
@@ -126,3 +125,48 @@ def test_protected_pages_and_expired_session(auth):
   assert client.get(path).status_code==401, path
  expired=jwt.encode({'sub':'1','jti':'expired-test','exp':datetime.now(timezone.utc)-timedelta(seconds=5)},SECRET,algorithm='HS256')
  assert client.get('/api/dashboard/stats',headers={'Authorization':'Bearer '+expired}).status_code==401
+
+@pytest.mark.parametrize('payload,field', [
+ ({'title':'mm','description':'jkknnnnnnnnm','affected_system':'m'}, 'title'),
+ ({'title':'aaaaaa','description':'DNS lookup fails'}, 'title'),
+ ({'title':'DNS failure','description':'asdfgh qwerty'}, 'description'),
+ ({'title':'Application issue','description':'Application is not working properly.'}, 'description'),
+ ({'title':'DNS failure','description':'   '}, 'description'),
+ ({'title':'DNS failure','description':'DNS lookup fails','affected_system':'m'}, 'affected_system'),
+ ({'title':'DNS failure','description':'DNS lookup fails','environment':'Mars'}, 'environment'),
+])
+def test_insufficient_incident_never_runs_ai(auth, monkeypatch, payload, field):
+ import app.main as main
+ def forbidden(*args, **kwargs): raise AssertionError('Invalid incidents must not reach AI')
+ monkeypatch.setattr(main,'predict',forbidden)
+ monkeypatch.setattr(main,'analyze',forbidden)
+ result=client.post('/api/incidents',headers=auth,json=payload)
+ assert result.status_code==422
+ assert any(error['loc'][-1]==field for error in result.json()['detail'])
+
+@pytest.mark.parametrize('title,description,system', [
+ ('DNS down','DNS down',''),
+ ('HTTP 503','API returns 503','API'),
+ ('VPN issue','VPN is down','S3'),
+ ('Database timeout','Database connections time out when the service starts.','Payments API'),
+])
+def test_valid_technical_incidents_get_predictions(auth,title,description,system):
+ result=client.post('/api/incidents',headers=auth,json={'title':title,'description':description,'affected_system':system})
+ assert result.status_code==201, result.text
+ body=result.json()
+ assert body['predicted_category'] in ['Network','Database','Auth','UI']
+ assert body['predicted_priority'] in ['P1','P2','P3','P4']
+ assert body['analysis']['analysis_status']=='unavailable'
+
+def test_incomplete_existing_incident_cannot_be_reanalyzed(auth,monkeypatch):
+ import app.main as main
+ from app.database import SessionLocal
+ from app.models import Incident
+ def forbidden(*args, **kwargs): raise AssertionError('Incomplete incidents must not reach Gemini')
+ with SessionLocal() as db:
+  item=Incident(user_id=1,title='mm',description='jkknnnnnnnnm',affected_system='m',environment='Testing',reporter='',predicted_category='UI',predicted_priority='P4',category_confidence=.3,priority_confidence=.3)
+  db.add(item);db.commit();incident_id=item.id
+ monkeypatch.setattr(main,'analyze',forbidden)
+ response=client.post(f'/api/ai/analyze/{incident_id}',headers=auth)
+ assert response.status_code==422
+ assert response.json()['detail']==main.INSUFFICIENT
